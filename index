@@ -26,9 +26,43 @@
             border-radius: 5px;
             pointer-events: none;
         }
+        .tabs-container {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+            background: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 8px;
+            z-index: 100;
+        }
+        .tab {
+            padding: 8px 16px;
+            background: #333;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: sans-serif;
+            transition: background 0.3s;
+        }
+        .tab:hover {
+            background: #444;
+        }
+        .tab.active {
+            background: #007bff;
+        }
     </style>
 </head>
 <body>
+
+    <div class="tabs-container">
+        <button class="tab active" data-state="0">Inteiro</button>
+        <button class="tab" data-state="1">Metade</button>
+        <button class="tab" data-state="2">Metade da Metade</button>
+    </div>
 
     <div id="renderer-container"></div>
     <div class="ui-overlay">
@@ -54,7 +88,8 @@
         const sideTextureUrl = 'https://dl.dropbox.com/scl/fi/njc60aje7lvqcju60ug8s/ChatGPT-Image-6-de-fev.-de-2026-21_52_132.png?rlkey=3ji8sf4ipjyjymhak24203mr5&st=p46hemjt&dl=0';
         const capTextureUrl = 'https://dl.dropbox.com/scl/fi/0fvzfv95cncu8rnx389xj/tabua.png?rlkey=1c9vxdh6hsf8mmk0fbf7owslk&st=hi19aviu&dl=0';
 
-        let scene, camera, renderer, controls, cylinder;
+        let scene, camera, renderer, controls, cylinderGroup;
+        let sideMaterial, capMaterial;
 
         function init() {
             scene = new THREE.Scene();
@@ -79,12 +114,21 @@
             controls.enableDamping = true;
             controls.dampingFactor = 0.05;
 
-            createCylinder();
+            setupMaterials();
+
+            cylinderGroup = new THREE.Group();
+            scene.add(cylinderGroup);
+            cylinderGroup.rotation.x = -Math.PI / 12;
+            cylinderGroup.rotation.y = Math.PI / 6;
+
+            updateCylinder(0);
+            setupTabs();
+
             window.addEventListener('resize', onWindowResize, false);
             animate();
         }
 
-        function createCylinder() {
+        function setupMaterials() {
             const textureLoader = new THREE.TextureLoader();
             const sideTexture = textureLoader.load(sideTextureUrl);
             const capTexture = textureLoader.load(capTextureUrl);
@@ -92,19 +136,82 @@
             sideTexture.wrapS = THREE.RepeatWrapping;
             sideTexture.repeat.x = 2;
 
-            // Criar dois materiais: um para o corpo e um para as tampas
-            const sideMaterial = new THREE.MeshPhongMaterial({ map: sideTexture });
-            const capMaterial = new THREE.MeshPhongMaterial({ map: capTexture });
+            sideMaterial = new THREE.MeshPhongMaterial({ map: sideTexture });
+            capMaterial = new THREE.MeshPhongMaterial({ map: capTexture, side: THREE.DoubleSide });
+        }
 
-            const geometry = new THREE.CylinderGeometry(0.7, 0.7, 4, 64, 1, false);
-            
-            // O Three.js permite passar um array de materiais para o CylinderGeometry
-            // Material 0: corpo, Material 1: tampa superior, Material 2: tampa inferior
-            cylinder = new THREE.Mesh(geometry, [sideMaterial, capMaterial, capMaterial]);
-            scene.add(cylinder);
-            
-            cylinder.rotation.x = -Math.PI / 12;
-            cylinder.rotation.y = Math.PI / 6;
+        function updateCylinder(state) {
+            // Limpar o grupo atual e liberar memória
+            while(cylinderGroup.children.length > 0){
+                const child = cylinderGroup.children[0];
+                if (child.geometry) child.geometry.dispose();
+                // Os materiais são reaproveitados (sideMaterial, capMaterial),
+                // exceto o clone do innerMat.
+                if (child.material && child.material !== sideMaterial && child.material !== capMaterial) {
+                    child.material.dispose();
+                }
+                cylinderGroup.remove(child);
+            }
+
+            const radius = 0.7;
+            const height = 4;
+            const segments = 64;
+
+            if (state === 0) {
+                // Inteiro
+                const geometry = new THREE.CylinderGeometry(radius, radius, height, segments, 1, false);
+                const mesh = new THREE.Mesh(geometry, [sideMaterial, capMaterial, capMaterial]);
+                cylinderGroup.add(mesh);
+            } else {
+                let thetaLength;
+                if (state === 1) thetaLength = Math.PI;
+                if (state === 2) thetaLength = Math.PI / 2;
+
+                // Parte externa
+                const geometry = new THREE.CylinderGeometry(radius, radius, height, segments, 1, false, 0, thetaLength);
+                const mesh = new THREE.Mesh(geometry, [sideMaterial, capMaterial, capMaterial]);
+                cylinderGroup.add(mesh);
+
+                // Parte interna (para mostrar a madeira por dentro)
+                const innerGeom = new THREE.CylinderGeometry(radius - 0.005, radius - 0.005, height, segments, 1, true, 0, thetaLength);
+                const innerMat = capMaterial.clone();
+                innerMat.side = THREE.BackSide;
+                const innerMesh = new THREE.Mesh(innerGeom, innerMat);
+                cylinderGroup.add(innerMesh);
+
+                if (state === 1) {
+                    // Metade - Plano para fechar o diâmetro (plano XY, Z=0)
+                    const planeGeom = new THREE.PlaneGeometry(radius * 2, height);
+                    const planeMesh = new THREE.Mesh(planeGeom, capMaterial);
+                    cylinderGroup.add(planeMesh);
+                } else if (state === 2) {
+                    // Quarto - Duas faces radiais
+                    const planeGeom = new THREE.PlaneGeometry(radius, height);
+
+                    // Face em theta = 0 (Eixo X)
+                    const plane1 = new THREE.Mesh(planeGeom, capMaterial);
+                    plane1.position.set(radius / 2, 0, 0);
+                    cylinderGroup.add(plane1);
+
+                    // Face em theta = PI/2 (Eixo Z)
+                    const plane2 = new THREE.Mesh(planeGeom, capMaterial);
+                    plane2.position.set(0, 0, radius / 2);
+                    plane2.rotation.y = Math.PI / 2;
+                    cylinderGroup.add(plane2);
+                }
+            }
+        }
+
+        function setupTabs() {
+            const tabs = document.querySelectorAll('.tab');
+            tabs.forEach(tab => {
+                tab.addEventListener('click', () => {
+                    tabs.forEach(t => t.classList.remove('active'));
+                    tab.classList.add('active');
+                    const state = parseInt(tab.getAttribute('data-state'));
+                    updateCylinder(state);
+                });
+            });
         }
 
         function onWindowResize() {

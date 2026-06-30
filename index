@@ -147,8 +147,14 @@
                 if (child.geometry) child.geometry.dispose();
                 // Os materiais são reaproveitados (sideMaterial, capMaterial),
                 // exceto o clone do innerMat.
-                if (child.material && child.material !== sideMaterial && child.material !== capMaterial) {
-                    child.material.dispose();
+                if (child.material) {
+                    if (Array.isArray(child.material)) {
+                        child.material.forEach(m => {
+                            if (m !== sideMaterial && m !== capMaterial) m.dispose();
+                        });
+                    } else if (child.material !== sideMaterial && child.material !== capMaterial) {
+                        child.material.dispose();
+                    }
                 }
                 cylinderGroup.remove(child);
             }
